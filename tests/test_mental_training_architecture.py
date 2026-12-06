@@ -1,11 +1,75 @@
 from __future__ import annotations
 
-from fastapi.testclient import TestClient
+import asyncio
+import json as _json
+from typing import Any
+from urllib.parse import urlencode
 
 from app.main import app
 
 
-client = TestClient(app)
+class _AsgiResponse:
+    def __init__(self, status_code: int, body: bytes) -> None:
+        self.status_code = status_code
+        self._body = body
+
+    def json(self) -> Any:
+        return _json.loads(self._body.decode("utf-8"))
+
+
+class _DirectAsgiClient:
+    def __init__(self, asgi_app: Any) -> None:
+        self.app = asgi_app
+
+    def request(self, method: str, path: str, json: dict[str, Any] | None = None, params: dict[str, Any] | None = None) -> _AsgiResponse:
+        body_bytes = _json.dumps(json).encode("utf-8") if json is not None else b""
+        query_string = urlencode(params or {}, doseq=True).encode("utf-8")
+        headers = [(b"content-type", b"application/json")] if json is not None else []
+        scope = {
+            "type": "http",
+            "asgi": {"version": "3.0"},
+            "http_version": "1.1",
+            "method": method.upper(),
+            "scheme": "http",
+            "path": path,
+            "raw_path": path.encode("utf-8"),
+            "query_string": query_string,
+            "headers": headers,
+            "client": ("127.0.0.1", 12345),
+            "server": ("testserver", 80),
+        }
+        status_code = 500
+        chunks: list[bytes] = []
+        sent = False
+
+        async def receive() -> dict[str, Any]:
+            nonlocal sent
+            if not sent:
+                sent = True
+                return {"type": "http.request", "body": body_bytes, "more_body": False}
+            return {"type": "http.disconnect"}
+
+        async def send(message: dict[str, Any]) -> None:
+            nonlocal status_code
+            if message["type"] == "http.response.start":
+                status_code = message["status"]
+            elif message["type"] == "http.response.body":
+                chunks.append(message.get("body", b""))
+
+        asyncio.run(self.app(scope, receive, send))
+        return _AsgiResponse(status_code, b"".join(chunks))
+
+    def post(self, path: str, json: dict[str, Any] | None = None, params: dict[str, Any] | None = None) -> _AsgiResponse:
+        return self.request("POST", path, json=json, params=params)
+
+    def get(self, path: str, params: dict[str, Any] | None = None) -> _AsgiResponse:
+        return self.request("GET", path, params=params)
+
+    def delete(self, path: str, params: dict[str, Any] | None = None) -> _AsgiResponse:
+        return self.request("DELETE", path, params=params)
+
+
+client = _DirectAsgiClient(app)
 
 
 def test_subsystem_1_multimodal_sensor_fusion_and_exertion_gate() -> None:
@@ -241,3 +305,15 @@ def test_subsystem_4_closed_loop_biofeedback_dda_and_rsa_imagery() -> None:
     assert rsa_data["rsa_coherence_score"] == 100.0
     assert rsa_data["autonomic_recovery_score"] >= 80.0
     assert rsa_data["equilibrium_reached"] is True
+
+
+import unittest
+
+
+class MentalTrainingArchitectureUnittest(unittest.TestCase):
+    def test_all_4_architecture_subsystems(self) -> None:
+        test_subsystem_1_multimodal_sensor_fusion_and_exertion_gate()
+        test_subsystem_2_edge_gated_audio_and_privacy_protection()
+        test_subsystem_3_realtime_intervention_hierarchy()
+        test_subsystem_4_closed_loop_biofeedback_dda_and_rsa_imagery()
+

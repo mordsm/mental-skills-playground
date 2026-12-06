@@ -3,7 +3,7 @@ info:
   title: Mental Skills Playground Actions
   version: 0.1.0
 servers:
-  - url: https://sean-womens-expect-fishing.trycloudflare.com
+  - url: https://mental-skills-playground.chef-mind.workers.dev
 components:
   securitySchemes:
     bearerAuth:

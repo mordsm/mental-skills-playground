@@ -20,3 +20,8 @@ htmlcov/
 data/*.db
 data/*.db-*
 _run_temp.bat
+.runtime/
+.wrangler/
+infra/cloudflare-gateway/.wrangler/
+infra/cloudflare-gateway/.runtime/
+

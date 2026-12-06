@@ -7,13 +7,16 @@ from app.schemas.mental_skills import (
     AudioInferenceRequest,
     BiofeedbackRoleplayTurnRequest,
     BiometricTelemetryRequest,
+    CompleteRealLifeEventRequest,
     CompleteSessionRequest,
     GuidedImageryCalibrationRequest,
     InterventionEvaluateRequest,
     RecordSessionEventRequest,
     SaveObservationRequest,
     SaveReflectionRequest,
+    StartRealLifeEventRequest,
     StartSessionRequest,
+    UpdateRealLifeEventRequest,
 )
 from app.services.biometric_engine import BiometricTrainingEngine
 from app.services.mental_skills import MentalSkillsService
@@ -128,5 +131,39 @@ def step_biofeedback_roleplay(request: BiofeedbackRoleplayTurnRequest) -> dict:
 @router.post("/biofeedback/imagery/calibrate", operation_id="calibrateMentalSkillsGuidedImageryRsa")
 def calibrate_guided_imagery_rsa(request: GuidedImageryCalibrationRequest) -> dict:
     return BiometricTrainingEngine().calibrate_guided_imagery_rsa(request.model_dump(mode="json"))
+
+
+# --- Real-Life Event Mode Endpoints (IDLE -> ACTIVE -> COMPLETED -> ANALYZED) ---
+
+
+@router.post("/events/start", operation_id="startMentalSkillsRealLifeEvent")
+def start_real_life_event(request: StartRealLifeEventRequest) -> dict:
+    return BiometricTrainingEngine().start_real_life_event(request.model_dump(mode="json"))
+
+
+@router.post("/events/{event_id}/update", operation_id="updateMentalSkillsRealLifeEvent")
+def update_real_life_event(event_id: str, request: UpdateRealLifeEventRequest) -> dict:
+    return BiometricTrainingEngine().update_real_life_event(event_id, request.model_dump(mode="json"))
+
+
+@router.post("/events/{event_id}/complete", operation_id="completeAndAnalyzeMentalSkillsRealLifeEvent")
+def complete_real_life_event(event_id: str, request: CompleteRealLifeEventRequest) -> dict:
+    return BiometricTrainingEngine().complete_and_analyze_real_life_event(event_id, request.model_dump(mode="json"))
+
+
+@router.get("/events", operation_id="listMentalSkillsRealLifeEvents")
+def list_real_life_events(user_id: str = "moshe", limit: int = 10) -> dict:
+    return BiometricTrainingEngine().list_real_life_events(user_id=user_id, limit=limit)
+
+
+@router.get("/events/{event_id}", operation_id="getMentalSkillsRealLifeEvent")
+def get_real_life_event(event_id: str) -> dict:
+    return BiometricTrainingEngine().get_real_life_event(event_id)
+
+
+@router.delete("/events/{event_id}", operation_id="deleteMentalSkillsRealLifeEvent")
+def delete_real_life_event(event_id: str, user_id: str = "moshe") -> dict:
+    return BiometricTrainingEngine().delete_real_life_event(event_id=event_id, user_id=user_id)
+
 
 

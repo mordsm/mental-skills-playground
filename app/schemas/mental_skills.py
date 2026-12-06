@@ -62,11 +62,12 @@ class SaveReflectionRequest(BaseModel):
 
 class BiometricTelemetryRequest(BaseModel):
     user_id: str = "moshe"
+    data_source: Literal["fitbit_ble_live", "user_reported", "simulated_test"] = "simulated_test"
     hr_bpm: float = Field(default=72.0, ge=30.0, le=220.0)
-    hrv_rmssd_ms: float = Field(default=42.0, ge=5.0, le=250.0)
-    hrv_sdnn_ms: float = Field(default=50.0, ge=5.0, le=300.0)
+    hrv_rmssd_ms: float | None = Field(default=42.0, ge=5.0, le=250.0)
+    hrv_sdnn_ms: float | None = Field(default=50.0, ge=5.0, le=300.0)
     ppg_sqi: float = Field(default=0.92, ge=0.0, le=1.0, description="Photoplethysmography signal quality index")
-    skin_temp_c: float = Field(default=33.4, ge=25.0, le=42.0)
+    skin_temp_c: float | None = Field(default=33.4, ge=25.0, le=42.0)
     eda_microsiemens: float | None = Field(default=1.8, ge=0.0, le=50.0)
     accel_x_g: float = Field(default=0.02)
     accel_y_g: float = Field(default=0.03)
@@ -122,7 +123,7 @@ class BiofeedbackRoleplayTurnRequest(BaseModel):
     hr_bpm: float = 76.0
     hrv_rmssd_ms: float = 38.0
     eda_microsiemens: float = 2.4
-    hrv_drop_pct: float = 12.0
+    hrv_drop_pct: float | None = None
     affective_state: str = "REGULATED_CALM_SPEECH"
 
 
@@ -136,4 +137,44 @@ class GuidedImageryCalibrationRequest(BaseModel):
     current_hrv_rmssd_ms: float = 44.0
     respiration_rate_bpm: float = Field(default=6.0, ge=2.0, le=30.0, description="Target breaths/min for protocol")
     elapsed_seconds: float = Field(default=120.0, ge=1.0, le=3600.0)
+
+
+class StartRealLifeEventRequest(BaseModel):
+    user_id: str = "moshe"
+    start_trigger: Literal["button", "voice_command"] = "button"
+    voice_phrase_detected: str | None = None
+    event_type: str = "interpersonal_conflict"
+    skill_id: str | None = None
+    situation_description: str = ""
+    data_source: Literal["fitbit_ble_live", "user_reported", "simulated_test", "none"] = "none"
+    hr_bpm: float | None = Field(default=None, ge=30.0, le=220.0)
+    hrv_rmssd_ms: float | None = Field(default=None, ge=5.0, le=250.0)
+    eda_microsiemens: float | None = Field(default=None, ge=0.0, le=50.0)
+    skin_temp_c: float | None = Field(default=None, ge=25.0, le=42.0)
+    physical_activity_active: bool = False
+    suggestions_disabled: bool = False
+
+
+class UpdateRealLifeEventRequest(BaseModel):
+    situation_description: str | None = None
+    data_source: Literal["fitbit_ble_live", "user_reported", "simulated_test", "none"] | None = None
+    hr_bpm: float | None = Field(default=None, ge=30.0, le=220.0)
+    hrv_rmssd_ms: float | None = Field(default=None, ge=5.0, le=250.0)
+    eda_microsiemens: float | None = Field(default=None, ge=0.0, le=50.0)
+    skin_temp_c: float | None = Field(default=None, ge=25.0, le=42.0)
+    physical_activity_active: bool | None = None
+    voice_arousal_hint: str | None = None
+    dismiss_suggestion: bool = False
+    disable_suggestions: bool = False
+
+
+class CompleteRealLifeEventRequest(BaseModel):
+    user_summary: str = ""
+    user_behavior_report: str = ""
+    perceived_behavioral_success: int | None = Field(default=None, ge=1, le=5)
+    recovery_hr_bpm: float | None = Field(default=None, ge=30.0, le=220.0)
+    recovery_hrv_rmssd_ms: float | None = Field(default=None, ge=5.0, le=250.0)
+    recovery_elapsed_seconds: float | None = Field(default=None, ge=0.0, le=7200.0)
+    duration_override_seconds: float | None = Field(default=None, ge=1.0, le=7200.0)
+
 

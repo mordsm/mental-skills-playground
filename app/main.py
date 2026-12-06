@@ -45,7 +45,7 @@ def create_app() -> FastAPI:
 
     @app.get("/", include_in_schema=False)
     def root() -> RedirectResponse:
-        return RedirectResponse(url="/static/index.html?v=5")
+        return RedirectResponse(url="/static/index.html?v=6")
 
     app.include_router(mental_skills_router)
     return app

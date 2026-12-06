@@ -177,11 +177,12 @@ class BiometricTrainingEngine:
 
     def ingest_biometric_telemetry(self, payload: dict[str, Any]) -> dict[str, Any]:
         user_id = payload.get("user_id", "moshe")
-        hr_bpm = float(payload.get("hr_bpm", 72.0))
-        hrv_rmssd_ms = float(payload.get("hrv_rmssd_ms", 42.0))
-        hrv_sdnn_ms = float(payload.get("hrv_sdnn_ms", 50.0))
-        ppg_sqi = float(payload.get("ppg_sqi", 0.92))
-        skin_temp_c = float(payload.get("skin_temp_c", 33.4))
+        data_source = payload.get("data_source", "simulated_test")
+        hr_bpm = float(payload.get("hr_bpm") if payload.get("hr_bpm") is not None else 72.0)
+        hrv_rmssd_ms = float(payload.get("hrv_rmssd_ms") if payload.get("hrv_rmssd_ms") is not None else 42.0)
+        hrv_sdnn_ms = float(payload.get("hrv_sdnn_ms") if payload.get("hrv_sdnn_ms") is not None else 50.0)
+        ppg_sqi = float(payload.get("ppg_sqi") if payload.get("ppg_sqi") is not None else 0.92)
+        skin_temp_c = float(payload.get("skin_temp_c") if payload.get("skin_temp_c") is not None else 33.4)
         eda_microsiemens = payload.get("eda_microsiemens")
         if eda_microsiemens is not None:
             eda_microsiemens = float(eda_microsiemens)
@@ -244,6 +245,8 @@ class BiometricTrainingEngine:
         sample_id = resource_id("msp_bio")
         now = utc_now()
         telemetry_block = {
+            "data_source": data_source,
+            "is_simulated": data_source == "simulated_test",
             "hr_bpm": hr_bpm,
             "hrv_rmssd_ms": hrv_rmssd_ms,
             "hrv_sdnn_ms": hrv_sdnn_ms,
@@ -647,7 +650,8 @@ class BiometricTrainingEngine:
         hr_bpm = float(payload.get("hr_bpm", 76.0))
         hrv_rmssd_ms = float(payload.get("hrv_rmssd_ms", 38.0))
         eda_microsiemens = float(payload.get("eda_microsiemens", 2.4))
-        hrv_drop_pct = float(payload.get("hrv_drop_pct", max(0.0, ((44.0 - hrv_rmssd_ms) / 44.0) * 100.0)))
+        raw_drop = payload.get("hrv_drop_pct")
+        hrv_drop_pct = float(raw_drop) if raw_drop is not None else max(0.0, ((44.0 - hrv_rmssd_ms) / 44.0) * 100.0)
         user_utterance = (payload.get("user_response") or payload.get("user_utterance") or "").strip()
 
         sim_id = payload.get("simulation_id")
@@ -969,4 +973,522 @@ class BiometricTrainingEngine:
             ],
             "recent_simulations": [dict(r) for r in sims],
             "available_roleplay_scenarios": list(ROLEPLAY_SCENARIOS.values()),
+        }
+
+    # ------------------------------------------------------------------
+    # 5. Real-Life Event Mode (IDLE -> ACTIVE -> COMPLETED -> ANALYZED)
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _resolve_event_skill(event_type: str, explicit_skill_id: str | None = None) -> str:
+        if explicit_skill_id in {"PAUSE", "FRUSTRATION_TOLERANCE", "AROUSAL_REGULATION"}:
+            return explicit_skill_id
+        mapping = {
+            "interpersonal_conflict": "PAUSE",
+            "boundary_negotiation": "PAUSE",
+            "unfair_criticism": "PAUSE",
+            "frustration_delay": "FRUSTRATION_TOLERANCE",
+            "social_friction": "FRUSTRATION_TOLERANCE",
+            "technical_glitch": "FRUSTRATION_TOLERANCE",
+            "acute_arousal": "AROUSAL_REGULATION",
+            "overload": "AROUSAL_REGULATION",
+        }
+        return mapping.get(event_type, "PAUSE")
+
+    @staticmethod
+    def _build_silent_suggestion(
+        event_type: str,
+        skill_id: str,
+        suggestion_dismissed: bool,
+        suggestions_disabled: bool,
+    ) -> dict[str, Any]:
+        if suggestions_disabled:
+            return {
+                "visible": False,
+                "state": "DISABLED_BY_USER",
+                "modality": "NONE",
+                "spoken_audio_interruption": False,
+                "suggestion_text_he": None,
+                "non_diagnostic_notice_he": "הצעות שקטות כבויות לבקשת המשתמש.",
+            }
+        if suggestion_dismissed:
+            return {
+                "visible": False,
+                "state": "DISMISSED_BY_USER",
+                "modality": "NONE",
+                "spoken_audio_interruption": False,
+                "suggestion_text_he": None,
+                "non_diagnostic_notice_he": "ההצעה הוסתרה באירוע זה.",
+            }
+
+        suggestions_by_skill = {
+            "PAUSE": "הצעה שקטה: קח 3 שניות של עצירה והקשבה לפני מענה — בדוק אם אפשר להאט את קצב התגובה.",
+            "FRUSTRATION_TOLERANCE": "הצעה שקטה: קח נשיפת שחרור אחת ובדוק אם קיימת פרשנות חלופית או צעד מעשי קטן אחד כרגע.",
+            "AROUSAL_REGULATION": "הצעה שקטה: הרפה כתפיים ולסת והארך את הנשיפה הבאה (4 שניות שאיפה / 6 שניות נשיפה).",
+        }
+        text_he = suggestions_by_skill.get(skill_id, suggestions_by_skill["PAUSE"])
+        return {
+            "visible": True,
+            "state": "SHOWN_ONCE_SILENT",
+            "modality": "visual_silent_card",
+            "spoken_audio_interruption": False,
+            "target_skill_id": skill_id,
+            "event_type": event_type,
+            "suggestion_text_he": text_he,
+            "non_diagnostic_notice_he": "תזכורת התנהגותית קצרה ושקטה בלבד (אינה פרשנות רגשית או אבחנה).",
+        }
+
+    @staticmethod
+    def _extract_snapshot_and_missing(payload: dict[str, Any], recorded_at: str) -> tuple[dict[str, Any] | None, list[str], str]:
+        data_source = payload.get("data_source") or "none"
+        hr = payload.get("hr_bpm")
+        hrv = payload.get("hrv_rmssd_ms")
+        eda = payload.get("eda_microsiemens")
+        temp = payload.get("skin_temp_c")
+        phys_active = bool(payload.get("physical_activity_active", False))
+        voice_hint = payload.get("voice_arousal_hint")
+
+        # Crucial Charge 6 BLE safeguard: BLE 0x180D only streams Heart Rate (BPM), never continuous HRV or EDA
+        if data_source == "fitbit_ble_live":
+            hrv = None
+            eda = None
+            temp = None
+
+        missing: list[str] = []
+        if hr is None:
+            missing.append("hr_bpm")
+        if hrv is None:
+            missing.append("hrv_rmssd_ms")
+        if eda is None:
+            missing.append("eda_microsiemens")
+        if temp is None:
+            missing.append("skin_temp_c")
+        if not voice_hint:
+            missing.append("voice_features")
+
+        if hr is None and hrv is None and eda is None and temp is None and not voice_hint:
+            return None, missing, "none"
+
+        if data_source == "none":
+            data_source = "user_reported"
+
+        snapshot = {
+            "recorded_at": recorded_at,
+            "data_source": data_source,
+            "is_simulated": data_source == "simulated_test",
+            "hr_bpm": float(hr) if hr is not None else None,
+            "hrv_rmssd_ms": float(hrv) if hrv is not None else None,
+            "eda_microsiemens": float(eda) if eda is not None else None,
+            "skin_temp_c": float(temp) if temp is not None else None,
+            "physical_activity_active": phys_active,
+            "voice_arousal_hint": voice_hint,
+        }
+        return snapshot, missing, data_source
+
+    def start_real_life_event(self, payload: dict[str, Any]) -> dict[str, Any]:
+        user_id = payload.get("user_id", "moshe")
+        start_trigger = payload.get("start_trigger", "button")
+        event_type = payload.get("event_type", "interpersonal_conflict")
+        skill_id = self._resolve_event_skill(event_type, payload.get("skill_id"))
+        situation = (payload.get("situation_description") or "").strip()
+        suggestions_disabled = bool(payload.get("suggestions_disabled", False))
+
+        event_id = resource_id("msp_rle")
+        now = utc_now()
+        snapshot, missing, data_source = self._extract_snapshot_and_missing(payload, now)
+        measurements = [snapshot] if snapshot else []
+
+        silent_suggestion = self._build_silent_suggestion(
+            event_type=event_type,
+            skill_id=skill_id,
+            suggestion_dismissed=False,
+            suggestions_disabled=suggestions_disabled,
+        )
+
+        with db() as conn:
+            conn.execute(
+                """
+                insert into msp_real_life_events
+                (event_id, user_id, status, start_trigger, event_type, skill_id,
+                 situation_description, started_at, completed_at, analyzed_at,
+                 duration_seconds, data_source, measurements_json, missing_metrics_json,
+                 silent_suggestion_json, suggestion_dismissed, suggestions_disabled,
+                 user_summary, user_behavior_report, perceived_behavioral_success, assessment_json)
+                values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    event_id,
+                    user_id,
+                    "ACTIVE",
+                    start_trigger,
+                    event_type,
+                    skill_id,
+                    situation,
+                    now,
+                    None,
+                    None,
+                    None,
+                    data_source,
+                    json_dump(measurements),
+                    json_dump(missing),
+                    json_dump(silent_suggestion),
+                    0,
+                    1 if suggestions_disabled else 0,
+                    "",
+                    "",
+                    None,
+                    "{}",
+                ),
+            )
+
+        return self.get_real_life_event(event_id)
+
+    def update_real_life_event(self, event_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        with db() as conn:
+            row = conn.execute("select * from msp_real_life_events where event_id = ?", (event_id,)).fetchone()
+        if not row:
+            return {"success": False, "error": "event_not_found"}
+
+        measurements: list[dict[str, Any]] = json_load(row["measurements_json"], [])
+        now = utc_now()
+        snapshot, missing, snap_source = self._extract_snapshot_and_missing(payload, now)
+        if snapshot:
+            measurements.append(snapshot)
+            data_source = snap_source
+        else:
+            data_source = row["data_source"]
+            if not measurements:
+                missing = json_load(row["missing_metrics_json"], ["hr_bpm", "hrv_rmssd_ms", "eda_microsiemens", "skin_temp_c", "voice_features"])
+            else:
+                # Recompute missing metrics across all collected snapshots
+                all_keys = ["hr_bpm", "hrv_rmssd_ms", "eda_microsiemens", "skin_temp_c"]
+                missing = [k for k in all_keys if all(m.get(k) is None for m in measurements)]
+                if all(not m.get("voice_arousal_hint") for m in measurements):
+                    missing.append("voice_features")
+
+        situation = payload.get("situation_description")
+        if situation is None:
+            situation = row["situation_description"]
+        else:
+            situation = situation.strip()
+
+        dismissed = bool(row["suggestion_dismissed"]) or bool(payload.get("dismiss_suggestion", False))
+        disabled = bool(row["suggestions_disabled"]) or bool(payload.get("disable_suggestions", False))
+
+        silent_suggestion = self._build_silent_suggestion(
+            event_type=row["event_type"],
+            skill_id=row["skill_id"],
+            suggestion_dismissed=dismissed,
+            suggestions_disabled=disabled,
+        )
+
+        with db() as conn:
+            conn.execute(
+                """
+                update msp_real_life_events
+                set situation_description = ?, data_source = ?, measurements_json = ?,
+                    missing_metrics_json = ?, silent_suggestion_json = ?,
+                    suggestion_dismissed = ?, suggestions_disabled = ?
+                where event_id = ?
+                """,
+                (
+                    situation,
+                    data_source,
+                    json_dump(measurements),
+                    json_dump(missing),
+                    json_dump(silent_suggestion),
+                    1 if dismissed else 0,
+                    1 if disabled else 0,
+                    event_id,
+                ),
+            )
+
+        return self.get_real_life_event(event_id)
+
+    def complete_and_analyze_real_life_event(self, event_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        with db() as conn:
+            row = conn.execute("select * from msp_real_life_events where event_id = ?", (event_id,)).fetchone()
+        if not row:
+            return {"success": False, "error": "event_not_found"}
+
+        user_id = row["user_id"]
+        skill_id = row["skill_id"]
+        event_type = row["event_type"]
+        started_at_str = row["started_at"]
+        now_dt = datetime.now(timezone.utc)
+        now_str = now_dt.isoformat()
+
+        try:
+            started_dt = datetime.fromisoformat(started_at_str)
+            elapsed_sec = max(1.0, round((now_dt - started_dt).total_seconds(), 1))
+        except Exception:
+            elapsed_sec = 60.0
+
+        if payload.get("duration_override_seconds") is not None:
+            elapsed_sec = round(float(payload["duration_override_seconds"]), 1)
+
+        measurements: list[dict[str, Any]] = json_load(row["measurements_json"], [])
+        data_source = row["data_source"]
+
+        baseline = self.compute_rolling_7d_baseline(user_id=user_id)
+        base_hr = float(baseline["adjusted_hr_baseline_bpm"])
+        base_rmssd = float(baseline["adjusted_hrv_rmssd_baseline_ms"])
+
+        hr_values = [float(m["hr_bpm"]) for m in measurements if m.get("hr_bpm") is not None]
+        hrv_values = [float(m["hrv_rmssd_ms"]) for m in measurements if m.get("hrv_rmssd_ms") is not None]
+        phys_activity_flags = [bool(m.get("physical_activity_active")) for m in measurements]
+        voice_hints = [m.get("voice_arousal_hint") for m in measurements if m.get("voice_arousal_hint")]
+        is_simulated = any(bool(m.get("is_simulated")) for m in measurements) or data_source == "simulated_test"
+
+        missing_metrics: list[str] = []
+        if not hr_values:
+            missing_metrics.append("hr_bpm")
+        if not hrv_values:
+            missing_metrics.append("hrv_rmssd_ms")
+        if not any(m.get("eda_microsiemens") is not None for m in measurements):
+            missing_metrics.append("eda_microsiemens")
+        if not any(m.get("skin_temp_c") is not None for m in measurements):
+            missing_metrics.append("skin_temp_c")
+        if not voice_hints:
+            missing_metrics.append("voice_features")
+
+        recovery_hr = payload.get("recovery_hr_bpm")
+        recovery_hrv = payload.get("recovery_hrv_rmssd_ms")
+        recovery_elapsed = payload.get("recovery_elapsed_seconds")
+        if recovery_hr is None and recovery_hrv is None:
+            missing_metrics.append("post_event_recovery_sensor")
+
+        # --- Transparent Affective State Estimator (Rule-Based, Non-Diagnostic, No Arbitrary Weighted Average) ---
+        peak_hr = max(hr_values) if hr_values else None
+        min_hrv = min(hrv_values) if hrv_values else None
+        hr_delta_bpm = round(peak_hr - base_hr, 1) if peak_hr is not None else None
+        hrv_drop_pct = (
+            round(max(0.0, ((base_rmssd - min_hrv) / max(1.0, base_rmssd)) * 100.0), 1)
+            if min_hrv is not None
+            else None
+        )
+        exertion_confounded = any(phys_activity_flags)
+
+        if peak_hr is None and min_hrv is None:
+            estimated_arousal = "INSUFFICIENT_PHYSIOLOGICAL_DATA"
+            response_intensity_he = "לא זמינים מדדים פיזיולוגיים מאומתים לאירוע זה (לא חושב ציון מומצא)."
+            confidence_level = "INSUFFICIENT_DATA"
+        elif exertion_confounded:
+            estimated_arousal = "CONFOUNDED_BY_PHYSICAL_ACTIVITY"
+            response_intensity_he = "זוהתה פעילות גופנית במקביל — העלייה בדופק מיוחסת למאמץ פיזי ולא לעוררות רגשית."
+            confidence_level = "LOW"
+        else:
+            high_hr = hr_delta_bpm is not None and hr_delta_bpm >= 14.0
+            mod_hr = hr_delta_bpm is not None and hr_delta_bpm >= 6.0
+            high_hrv_drop = hrv_drop_pct is not None and hrv_drop_pct >= 20.0
+            mod_hrv_drop = hrv_drop_pct is not None and hrv_drop_pct >= 10.0
+
+            if high_hr or high_hrv_drop:
+                estimated_arousal = "HIGH_AUTONOMIC_AROUSAL"
+                response_intensity_he = "עוררות פיזיולוגית גבוהה יחסית לבסיס האישי."
+            elif mod_hr or mod_hrv_drop:
+                estimated_arousal = "MODERATE_AUTONOMIC_AROUSAL"
+                response_intensity_he = "עוררות פיזיולוגית מתונה יחסית לבסיס האישי."
+            else:
+                estimated_arousal = "NEAR_PERSONAL_BASELINE"
+                response_intensity_he = "המדדים הפיזיולוגיים נותרו קרובים לטווח הבסיס האישי."
+
+            if peak_hr is not None and min_hrv is not None:
+                confidence_level = "HIGH" if not is_simulated else "MODERATE_SIMULATED"
+            else:
+                confidence_level = "MODERATE_HR_ONLY" if not is_simulated else "LOW_SIMULATED"
+
+        # Recovery evaluation
+        if recovery_hr is not None and peak_hr is not None:
+            rec_hr_val = float(recovery_hr)
+            hr_recovered_bpm = round(peak_hr - rec_hr_val, 1)
+            if rec_hr_val <= base_hr + 4.0 or hr_recovered_bpm >= 8.0:
+                recovery_trend = "RECOVERING_TOWARD_BASELINE"
+                recovery_summary_he = f"התאוששות פיזיולוגית נמדדה (ירידה של {hr_recovered_bpm} BPM מהשיא" + (
+                    f" תוך {int(float(recovery_elapsed))} שניות)." if recovery_elapsed is not None else ")."
+                )
+            else:
+                recovery_trend = "SUSTAINED_ELEVATION"
+                recovery_summary_he = f"עוררות מתמשכת לאחר האירוע (דופק {rec_hr_val} BPM טרם חזר לבסיס {base_hr} BPM)."
+        else:
+            recovery_trend = "NOT_MEASURED"
+            recovery_summary_he = "משך ההתאוששות לא נמדד (חסרה דגימת חיישן לאחר סיום האירוע)."
+
+        # --- Separate Behavioral Success Dimension ---
+        user_summary = (payload.get("user_summary") or "").strip()
+        user_behavior = (payload.get("user_behavior_report") or "").strip()
+        perceived_success = payload.get("perceived_behavioral_success")
+
+        if perceived_success is not None:
+            perceived_success = int(perceived_success)
+            if perceived_success >= 4:
+                behavioral_status = "HIGH_BEHAVIORAL_REGULATION"
+                behavioral_he = f"וויסות התנהגותי מוצלח מאוד (דירוג עצמי {perceived_success}/5)."
+            elif perceived_success == 3:
+                behavioral_status = "PARTIAL_BEHAVIORAL_REGULATION"
+                behavioral_he = "וויסות התנהגותי חלקי (דירוג עצמי 3/5)."
+            else:
+                behavioral_status = "CHALLENGING_BEHAVIORAL_RESPONSE"
+                behavioral_he = f"תגובה התנהגותית מאתגרת (דירוג עצמי {perceived_success}/5) — הזדמנות לתרגול ממוקד."
+        else:
+            behavioral_status = "NOT_REPORTED"
+            behavioral_he = "לא הוזן דירוג הצלחה התנהגותית על ידי המשתמש."
+
+        # Practical improvement suggestion (1 concrete takeaway)
+        practical_suggestions = {
+            "PAUSE": "באירוע דומה הבא: סמן לעצמך עוגן פיזי אחד (למשל הרפיית אצבעות או נשיפה אחת) לפני המילה הראשונה שאתה אומר.",
+            "FRUSTRATION_TOLERANCE": "באירוע דומה הבא: בצע נשיפת שחרור של 5 שניות והגדר רק את הצעד הקטן הבא שבשליטתך הישירה.",
+            "AROUSAL_REGULATION": "באירוע דומה הבא: בצע 2 מחזורים של נשיפה מוארכת (4 שאיפה / 6–8 נשיפה) להורדת הטונוס הסימפתטי מיד בתום האירוע.",
+        }
+        practical_suggestion_he = practical_suggestions.get(skill_id, practical_suggestions["PAUSE"])
+
+        assessment = {
+            "event_id": event_id,
+            "lifecycle_Transition": "IDLE -> ACTIVE -> COMPLETED -> ANALYZED",
+            "event_type": event_type,
+            "target_skill_id": skill_id,
+            "duration_seconds": elapsed_sec,
+            "data_provenance": {
+                "data_source": data_source,
+                "is_simulated_data": is_simulated,
+                "samples_collected": len(measurements),
+                "missing_metrics": missing_metrics,
+            },
+            "affective_state_estimate": {
+                "estimated_physiological_arousal": estimated_arousal,
+                "response_intensity_he": response_intensity_he,
+                "confidence_level": confidence_level,
+                "recovery_trend": recovery_trend,
+                "recovery_duration_seconds": float(recovery_elapsed) if recovery_elapsed is not None else None,
+                "recovery_summary_he": recovery_summary_he,
+                "missing_data_indicators": missing_metrics,
+                "exertion_confounded": exertion_confounded,
+            },
+            "physiological_regulation_dimension": {
+                "observed_measurements": {
+                    "peak_hr_bpm": peak_hr,
+                    "min_hrv_rmssd_ms": min_hrv,
+                    "recovery_hr_bpm": float(recovery_hr) if recovery_hr is not None else None,
+                    "recovery_hrv_rmssd_ms": float(recovery_hrv) if recovery_hrv is not None else None,
+                },
+                "personal_baseline_comparison": {
+                    "baseline_hr_bpm": base_hr,
+                    "baseline_hrv_rmssd_ms": base_rmssd,
+                    "hr_elevation_above_baseline_bpm": hr_delta_bpm,
+                    "hrv_drop_below_baseline_pct": hrv_drop_pct,
+                },
+                "estimated_response_intensity": estimated_arousal,
+                "recovery_trend": recovery_trend,
+                "recovery_duration_seconds": float(recovery_elapsed) if recovery_elapsed is not None else None,
+            },
+            "behavioral_success_dimension": {
+                "status": behavioral_status,
+                "perceived_behavioral_success_1_to_5": perceived_success,
+                "user_behavior_report": user_behavior,
+                "user_summary": user_summary,
+                "summary_he": behavioral_he,
+                "decoupled_from_physiology_note_he": (
+                    "הערכה התנהגותית נמדדת בנפרד מעוררות גופנית: ניתן לחוות דופק גבוה ועדיין לפעול בצורה שקולה ומדויקת."
+                ),
+            },
+            "practical_improvement_suggestion_he": practical_suggestion_he,
+            "non_diagnostic_disclaimer_he": (
+                "מדדים אלו משקפים עוררות אוטונומית פיזיולוגית ודיווח עצמי בלבד, ואינם מהווים אבחנה רגשית, פסיכולוגית או רפואית."
+            ),
+        }
+
+        with db() as conn:
+            conn.execute(
+                """
+                update msp_real_life_events
+                set status = 'ANALYZED', completed_at = ?, analyzed_at = ?,
+                    duration_seconds = ?, missing_metrics_json = ?,
+                    user_summary = ?, user_behavior_report = ?,
+                    perceived_behavioral_success = ?, assessment_json = ?
+                where event_id = ?
+                """,
+                (
+                    now_str,
+                    now_str,
+                    elapsed_sec,
+                    json_dump(missing_metrics),
+                    user_summary,
+                    user_behavior,
+                    perceived_success,
+                    json_dump(assessment),
+                    event_id,
+                ),
+            )
+            # Update user skill state known triggers for adaptive training personalization
+            s_row = conn.execute(
+                "select known_triggers_json from msp_user_skill_state where user_id = ? and skill_id = ?",
+                (user_id, skill_id),
+            ).fetchone()
+            if s_row:
+                triggers = json_load(s_row["known_triggers_json"], [])
+                if event_type and event_type not in triggers:
+                    triggers = ([event_type] + triggers)[:10]
+                    conn.execute(
+                        "update msp_user_skill_state set known_triggers_json = ? where user_id = ? and skill_id = ?",
+                        (json_dump(triggers), user_id, skill_id),
+                    )
+
+        return self.get_real_life_event(event_id)
+
+    def get_real_life_event(self, event_id: str) -> dict[str, Any]:
+        with db() as conn:
+            row = conn.execute("select * from msp_real_life_events where event_id = ?", (event_id,)).fetchone()
+        if not row:
+            return {"success": False, "error": "event_not_found"}
+        return self._format_real_life_event_row(row)
+
+    def list_real_life_events(self, user_id: str = "moshe", limit: int = 10) -> dict[str, Any]:
+        with db() as conn:
+            rows = conn.execute(
+                "select * from msp_real_life_events where user_id = ? order by started_at desc limit ?",
+                (user_id, limit),
+            ).fetchall()
+        return {
+            "success": True,
+            "user_id": user_id,
+            "events": [self._format_real_life_event_row(r) for r in rows],
+        }
+
+    def delete_real_life_event(self, event_id: str, user_id: str = "moshe") -> dict[str, Any]:
+        with db() as conn:
+            cur = conn.execute(
+                "delete from msp_real_life_events where event_id = ? and user_id = ?",
+                (event_id, user_id),
+            )
+            deleted = cur.rowcount > 0
+        return {
+            "success": True,
+            "deleted": deleted,
+            "event_id": event_id,
+        }
+
+    @staticmethod
+    def _format_real_life_event_row(row: Any) -> dict[str, Any]:
+        return {
+            "success": True,
+            "event_id": row["event_id"],
+            "user_id": row["user_id"],
+            "status": row["status"],
+            "start_trigger": row["start_trigger"],
+            "event_type": row["event_type"],
+            "skill_id": row["skill_id"],
+            "situation_description": row["situation_description"],
+            "started_at": row["started_at"],
+            "completed_at": row["completed_at"],
+            "analyzed_at": row["analyzed_at"],
+            "duration_seconds": row["duration_seconds"],
+            "data_source": row["data_source"],
+            "measurements": json_load(row["measurements_json"], []),
+            "missing_metrics": json_load(row["missing_metrics_json"], []),
+            "silent_suggestion": json_load(row["silent_suggestion_json"], {}),
+            "suggestion_dismissed": bool(row["suggestion_dismissed"]),
+            "suggestions_disabled": bool(row["suggestions_disabled"]),
+            "user_summary": row["user_summary"],
+            "user_behavior_report": row["user_behavior_report"],
+            "perceived_behavioral_success": row["perceived_behavioral_success"],
+            "assessment": json_load(row["assessment_json"], {}),
         }

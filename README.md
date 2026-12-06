@@ -41,6 +41,15 @@ http://localhost:8010/api/health
 http://localhost:8010/docs
 ```
 
+Permanent Public Cloudflare URL:
+
+```text
+https://mental-skills-playground.chef-mind.workers.dev
+https://mental-skills-playground.chef-mind.workers.dev/api/health
+```
+
+Managed automatically in the background by the Windows Scheduled Task `MentalSkillsPlayground-CloudflareKeepalive` (`scripts/cloudflare_keepalive.py`), which keeps the local tunnel alive and updates the Cloudflare Worker gateway (`infra/cloudflare-gateway/`) whenever the tunnel origin rotates.
+
 ## GPT Actions
 
 The appropriate Custom GPT should refer to this project as:

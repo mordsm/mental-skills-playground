@@ -526,6 +526,103 @@
       </div>
     </div>
 
+    <!-- Real-Life Event Mode (IDLE -> ACTIVE -> COMPLETED -> ANALYZED) -->
+    <div class="main-stage" id="realLifeEventStage" style="border-color: rgba(188, 140, 255, 0.45);">
+      <div class="stage-header">
+        <div>
+          <div class="stage-title">🚨 מצב אירוע אמת (Real-Life Event Mode)</div>
+          <p style="font-size: 13px; color: var(--text-muted); margin-top: 4px;">
+            תיעוד וניתוח אירועים רגשיים בזמן אמת (ללא הפרעה קולית, עם הפרדה מלאה בין מדדים אמיתיים להערכה והתאמת אימונים עתידיים)
+          </p>
+        </div>
+        <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+          <span class="pill-tag" id="rleRecommendationBadge">המלצה אדפטיבית: טוען...</span>
+          <span class="pill-tag ok" id="rleStateBadge">STATE: IDLE</span>
+        </div>
+      </div>
+
+      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; margin-bottom: 12px;">
+        <div>
+          <label style="font-size: 12px; color: var(--text-muted);">סוג אירוע אמת:</label>
+          <select id="rleEventType">
+            <option value="interpersonal_conflict">עימות בין-אישי / ביקורת (מיומנות: השהיה)</option>
+            <option value="frustration_delay">שיבוש / עיכוב / תקלה מרגיזה (מיומנות: עמידות בתסכול)</option>
+            <option value="acute_arousal">עוררות גופנית / הצפה / לחץ חד (מיומנות: ויסות עוררות)</option>
+          </select>
+        </div>
+        <div>
+          <label style="font-size: 12px; color: var(--text-muted);">תיאור קצר של הסיטואציה בזמן אמת:</label>
+          <input id="rleSituationInput" type="text" placeholder="למשל: שיחה מתוחה, דרישה לא צפויה, תחושת דחיפות..." />
+        </div>
+        <div>
+          <label style="font-size: 12px; color: var(--text-muted);">פקודה קולית להפעלה (Configurable Voice Trigger):</label>
+          <input id="rleVoicePhrase" type="text" value="התחל אירוע" />
+        </div>
+      </div>
+
+      <div class="action-group" style="margin-top: 8px; margin-bottom: 14px;">
+        <button class="btn-primary" id="rleStartBtn" onclick="startRealLifeEvent('button')">▶️ התחל אירוע אמת (Start Event)</button>
+        <button class="btn-secondary" id="rleVoiceStartBtn" onclick="listenForVoiceEventStart()">🎙️ האזן לפקודת "התחל אירוע"</button>
+        <button class="btn-green" id="rleCompleteBtn" onclick="openCompleteRealLifeEventPanel()" style="display: none;">⏹️ סיים אירוע והפק הערכה</button>
+        <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-muted); margin-right: auto;">
+          <input type="checkbox" id="rleDisableSuggestionsToggle" style="width: auto; margin: 0;" onchange="onToggleSilentSuggestions()" />
+          כבה הצעות שקטות (Disable Suggestions)
+        </label>
+      </div>
+
+      <!-- Silent Proactive Suggestion Card (Visual-Only, Zero Unsolicited Speech) -->
+      <div id="rleSilentSuggestionBox" style="display: none; background: rgba(88, 166, 255, 0.10); border: 1px solid var(--primary); border-radius: 10px; padding: 14px; margin-bottom: 14px;">
+        <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;">
+          <div>
+            <strong style="color: var(--primary); font-size: 13px;">💡 הצעה שקטה בזמן אמת (ללא חיווי קולי):</strong>
+            <div id="rleSuggestionText" style="color: var(--text-bright); font-size: 15px; margin-top: 4px;"></div>
+            <div id="rleSuggestionNotice" style="color: var(--text-muted); font-size: 11px; margin-top: 2px;"></div>
+          </div>
+          <div style="display: flex; gap: 6px;">
+            <button class="btn-secondary" style="padding: 5px 10px; font-size: 12px;" onclick="dismissSilentSuggestion(false)">הסתר הצעה</button>
+            <button class="btn-secondary" style="padding: 5px 10px; font-size: 12px;" onclick="dismissSilentSuggestion(true)">כבה הצעות</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Post-Event Completion & Self-Report Panel -->
+      <div id="rleCompletionPanel" style="display: none; background: #0d1117; border: 1px solid var(--card-border); border-radius: 10px; padding: 16px; margin-bottom: 14px;">
+        <div style="font-weight: 700; color: var(--text-bright); margin-bottom: 8px;">📝 סיכום אירוע אמת (אופציונלי) והערכת התאוששות</div>
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px;">
+          <div>
+            <label style="font-size: 12px; color: var(--text-muted);">איך הגבת בפועל? (תיאור התנהגותי קצר):</label>
+            <input id="rleBehaviorReport" type="text" placeholder="למשל: עצרתי לפני שעניתי, דיברתי לאט..." />
+          </div>
+          <div>
+            <label style="font-size: 12px; color: var(--text-muted);">דירוג הצלחה התנהגותית (1=אימפולסיבי, 5=מווסת ומדויק):</label>
+            <select id="rlePerceivedSuccess">
+              <option value="5">5 — פעלתי בדיוק כפי שרציתי למרות הלחץ</option>
+              <option value="4" selected>4 — שמרתי על יציבות טובה רוב האירוע</option>
+              <option value="3">3 — הצלחה חלקית</option>
+              <option value="2">2 — הגבתי מהר/חזק מדי אך עצרתי בהמשך</option>
+              <option value="1">1 — תגובה אוטומטית מלאה (נדרש אימון ממוקד)</option>
+            </select>
+          </div>
+          <div>
+            <label style="font-size: 12px; color: var(--text-muted);">דופק נוכחי בהתאוששות (אופציונלי, BPM):</label>
+            <input id="rleRecoveryHr" type="number" placeholder="למשל: 72" />
+          </div>
+        </div>
+        <div style="margin-top: 10px;">
+          <button class="btn-accent" onclick="submitCompleteRealLifeEvent()">📊 נתח אירוע ושמור הערכה דו-ממדית (ANALYZED)</button>
+        </div>
+      </div>
+
+      <div class="output-console" id="rleAssessmentOutput">
+        מצב נוכחי: <code>IDLE</code>. לחץ על <strong>"התחל אירוע אמת"</strong> או הפעל פקודה קולית בעת התרחשות אירוע.
+      </div>
+
+      <div style="margin-top: 12px;">
+        <div style="font-size: 13px; font-weight: 700; color: var(--text-muted); margin-bottom: 6px;">🗂️ אירועי אמת אחרונים (בשליטת המשתמש — כולל מחיקה מלאה לפרטיות):</div>
+        <div id="rleEventsList" style="font-size: 13px; color: var(--text-muted);">אין אירועים שמורים עדיין.</div>
+      </div>
+    </div>
+
     <!-- Architecture & Enhancement Plan: 4 Core Subsystems -->
     <div class="arch-grid">
       <!-- 1. Multimodal Sensor Fusion -->
@@ -1669,7 +1766,221 @@
         `<strong>הנחיית קצב מותאמת לתרגיל שנבחר:</strong> ${data.pacing_protocol.guidance_he}`;
     }
 
+    // --- Subsystem 5: Real-Life Event Mode (IDLE -> ACTIVE -> COMPLETED -> ANALYZED) ---
+    let activeRealLifeEventId = null;
+
+    function getGenuineEventSensorPayload() {
+      // Only attach real BLE Heart Rate if Fitbit Charge 6 BLE is actively connected; never pass synthetic HRV/EDA as real
+      const isBleConnected = Boolean(window.fitbitBleDevice && window.fitbitBleDevice.gatt && window.fitbitBleDevice.gatt.connected);
+      if (isBleConnected) {
+        const liveHr = parseFloat(document.getElementById('manualHrInput').value) || null;
+        return {
+          data_source: 'fitbit_ble_live',
+          hr_bpm: liveHr,
+          hrv_rmssd_ms: null,
+          eda_microsiemens: window.manualEdaLocked ? (parseFloat(document.getElementById('manualEdaInput').value) || null) : null,
+          skin_temp_c: null
+        };
+      }
+      return {
+        data_source: 'none',
+        hr_bpm: null,
+        hrv_rmssd_ms: null,
+        eda_microsiemens: null,
+        skin_temp_c: null
+      };
+    }
+
+    async function startRealLifeEvent(triggerSource = 'button', detectedPhrase = null) {
+      const eventType = document.getElementById('rleEventType').value;
+      const situation = document.getElementById('rleSituationInput').value;
+      const suggestionsDisabled = document.getElementById('rleDisableSuggestionsToggle').checked;
+      const sensorPayload = getGenuineEventSensorPayload();
+
+      const resp = await fetch('/api/msp/events/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          user_id: 'moshe',
+          start_trigger: triggerSource,
+          voice_phrase_detected: detectedPhrase,
+          event_type: eventType,
+          situation_description: situation,
+          suggestions_disabled: suggestionsDisabled,
+          ...sensorPayload
+        })
+      });
+      const data = await resp.json();
+      activeRealLifeEventId = data.event_id;
+      renderRealLifeEventState(data);
+    }
+
+    function renderRealLifeEventState(evData) {
+      const badge = document.getElementById('rleStateBadge');
+      badge.innerText = `STATE: ${evData.status}`;
+      badge.className = evData.status === 'ACTIVE' ? 'pill-tag warn' : 'pill-tag ok';
+
+      document.getElementById('rleStartBtn').style.display = evData.status === 'ACTIVE' ? 'none' : 'inline-block';
+      document.getElementById('rleCompleteBtn').style.display = evData.status === 'ACTIVE' ? 'inline-block' : 'none';
+
+      const suggBox = document.getElementById('rleSilentSuggestionBox');
+      if (evData.status === 'ACTIVE' && evData.silent_suggestion && evData.silent_suggestion.visible) {
+        suggBox.style.display = 'block';
+        document.getElementById('rleSuggestionText').innerText = evData.silent_suggestion.suggestion_text_he;
+        document.getElementById('rleSuggestionNotice').innerText = evData.silent_suggestion.non_diagnostic_notice_he;
+      } else {
+        suggBox.style.display = 'none';
+      }
+
+      const out = document.getElementById('rleAssessmentOutput');
+      if (evData.status === 'ACTIVE') {
+        out.innerHTML =
+          `🟢 <strong>אירוע אמת פעיל (${evData.event_id}):</strong> הופעל באמצעות <code>${evData.start_trigger}</code> | ` +
+          `מקור חיישנים: <code>${evData.data_source}</code> | מדדים חסרים מדווחים בשקיפות: <code>${(evData.missing_metrics || []).join(', ')}</code>`;
+      } else if (evData.status === 'ANALYZED' && evData.assessment) {
+        const a = evData.assessment;
+        const aff = a.affective_state_estimate || {};
+        const phys = a.physiological_regulation_dimension || {};
+        const beh = a.behavioral_success_dimension || {};
+        out.innerHTML =
+          `✅ <strong>דוח הערכת אירוע אמת (${evData.event_id} — ${a.duration_seconds}s):</strong><br>` +
+          `• <strong>ממד ויסות פיזיולוגי:</strong> <code>${aff.estimated_physiological_arousal}</code> — ${aff.response_intensity_he} ` +
+          `(רמת ביטחון: <code>${aff.confidence_level}</code> | מגמת התאוששות: <code>${aff.recovery_trend}</code>)<br>` +
+          `• <strong>מדדים חסרים שדווחו:</strong> <code>${(aff.missing_data_indicators || []).join(', ') || 'אין'}</code><br>` +
+          `• <strong>ממד הצלחה התנהגותית (נפרד מהפיזיולוגיה):</strong> <code>${beh.status}</code> — ${beh.summary_he}<br>` +
+          `• <strong>הצעה מעשית אחת לפעם הבאה:</strong> ${a.practical_improvement_suggestion_he}<br>` +
+          `<span style="font-size: 11px; color: var(--text-muted);">${a.non_diagnostic_disclaimer_he}</span>`;
+      }
+    }
+
+    async function dismissSilentSuggestion(disablePermanently) {
+      if (disablePermanently) {
+        document.getElementById('rleDisableSuggestionsToggle').checked = true;
+      }
+      if (!activeRealLifeEventId) {
+        document.getElementById('rleSilentSuggestionBox').style.display = 'none';
+        return;
+      }
+      const resp = await fetch(`/api/msp/events/${activeRealLifeEventId}/update`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          dismiss_suggestion: true,
+          disable_suggestions: Boolean(disablePermanently)
+        })
+      });
+      const data = await resp.json();
+      renderRealLifeEventState(data);
+    }
+
+    async function onToggleSilentSuggestions() {
+      const disabled = document.getElementById('rleDisableSuggestionsToggle').checked;
+      if (activeRealLifeEventId && disabled) {
+        await dismissSilentSuggestion(true);
+      }
+    }
+
+    function openCompleteRealLifeEventPanel() {
+      document.getElementById('rleCompletionPanel').style.display = 'block';
+      const isBleConnected = Boolean(window.fitbitBleDevice && window.fitbitBleDevice.gatt && window.fitbitBleDevice.gatt.connected);
+      if (isBleConnected) {
+        document.getElementById('rleRecoveryHr').value = document.getElementById('manualHrInput').value || '';
+      }
+    }
+
+    async function submitCompleteRealLifeEvent() {
+      if (!activeRealLifeEventId) return;
+      const behavior = document.getElementById('rleBehaviorReport').value;
+      const successScore = parseInt(document.getElementById('rlePerceivedSuccess').value, 10);
+      const recHrVal = parseFloat(document.getElementById('rleRecoveryHr').value);
+
+      const resp = await fetch(`/api/msp/events/${activeRealLifeEventId}/complete`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          user_summary: document.getElementById('rleSituationInput').value,
+          user_behavior_report: behavior,
+          perceived_behavioral_success: isNaN(successScore) ? null : successScore,
+          recovery_hr_bpm: isNaN(recHrVal) ? null : recHrVal
+        })
+      });
+      const data = await resp.json();
+      document.getElementById('rleCompletionPanel').style.display = 'none';
+      activeRealLifeEventId = null;
+      renderRealLifeEventState(data);
+      await refreshRealLifeEventsAndRecommendation();
+    }
+
+    function listenForVoiceEventStart() {
+      const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+      const out = document.getElementById('rleAssessmentOutput');
+      const btn = document.getElementById('rleVoiceStartBtn');
+      if (!SpeechRec) {
+        out.innerHTML = '⚠️ הדפדפן אינו תומך ב-Web Speech API לזיהוי פקודה קולית. ניתן להשתמש בכפתור "התחל אירוע אמת".';
+        return;
+      }
+      const targetPhrase = (document.getElementById('rleVoicePhrase').value || 'התחל אירוע').trim();
+      const rec = new SpeechRec();
+      rec.lang = 'he-IL';
+      rec.interimResults = false;
+      rec.maxAlternatives = 1;
+      btn.innerText = `🎙️ מאזין ל-"${targetPhrase}"...`;
+      rec.onresult = async (ev) => {
+        const transcript = (ev.results[0][0].transcript || '').trim();
+        btn.innerText = '🎙️ האזן לפקודת "התחל אירוע"';
+        if (transcript.includes(targetPhrase) || transcript.toLowerCase().includes('start')) {
+          await startRealLifeEvent('voice_command', transcript);
+        } else {
+          out.innerHTML = `נקלט משפט: "${transcript}" (אמור "${targetPhrase}" כדי להתחיל אירוע).`;
+        }
+      };
+      rec.onerror = () => {
+        btn.innerText = '🎙️ האזן לפקודת "התחל אירוע"';
+      };
+      rec.start();
+    }
+
+    async function deleteRealLifeEventItem(eventId) {
+      await fetch(`/api/msp/events/${eventId}?user_id=moshe`, { method: 'DELETE' });
+      await refreshRealLifeEventsAndRecommendation();
+    }
+
+    async function refreshRealLifeEventsAndRecommendation() {
+      try {
+        const [evResp, recResp] = await Promise.all([
+          fetch('/api/msp/events?user_id=moshe&limit=5'),
+          fetch('/api/msp/training/recommendation?user_id=moshe')
+        ]);
+        if (recResp.ok) {
+          const recData = await recResp.json();
+          const recBadge = document.getElementById('rleRecommendationBadge');
+          if (recBadge) {
+            recBadge.innerText = `מומלץ כעת: ${recData.recommended_skill_id} (${recData.recommended_exercise_id})`;
+            recBadge.title = recData.reason || '';
+          }
+        }
+        if (evResp.ok) {
+          const evList = await evResp.json();
+          const container = document.getElementById('rleEventsList');
+          if (!evList.events || evList.events.length === 0) {
+            container.innerHTML = 'אין אירועים שמורים עדיין.';
+            return;
+          }
+          container.innerHTML = evList.events.map(ev => {
+            const behScore = ev.perceived_behavioral_success ? `${ev.perceived_behavioral_success}/5` : 'ללא דירוג';
+            return `<div style="display:flex; justify-content:space-between; align-items:center; padding:6px 0; border-bottom:1px solid #21262d;">` +
+              `<span><code>${ev.status}</code> | <strong>${ev.event_type}</strong> (${ev.skill_id}) — מקור: <code>${ev.data_source}</code> | הצלחה התנהגותית: <code>${behScore}</code></span>` +
+              `<button class="btn-secondary" style="padding:3px 8px; font-size:11px;" onclick="deleteRealLifeEventItem('${ev.event_id}')">🗑️ מחק</button>` +
+              `</div>`;
+          }).join('');
+        }
+      } catch (e) {
+        console.debug('Refresh events notice:', e);
+      }
+    }
+
     updateUI();
+    refreshRealLifeEventsAndRecommendation();
   </script>
 </body>
 </html>

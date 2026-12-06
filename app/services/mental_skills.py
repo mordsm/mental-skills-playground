@@ -227,16 +227,43 @@ class MentalSkillsService:
                 """,
                 (user_id,),
             ).fetchall()
+            recent_events = conn.execute(
+                """
+                select skill_id, event_type, perceived_behavioral_success, assessment_json
+                from msp_real_life_events
+                where user_id = ? and status = 'ANALYZED'
+                order by analyzed_at desc
+                limit 10
+                """,
+                (user_id,),
+            ).fetchall()
+
         chosen = rows[0]
+        reason = "Fewest completed sessions; capped at low-intensity MVP difficulty."
+
+        # Adaptive priority: if recent real-life events indicate difficulty in a specific skill, prioritize it
+        if recent_events:
+            skill_map = {r["skill_id"]: r for r in rows}
+            for ev in recent_events:
+                ev_skill = ev["skill_id"]
+                beh_score = ev["perceived_behavioral_success"]
+                assess = json_load(ev["assessment_json"], {})
+                arousal = assess.get("affective_state_estimate", {}).get("estimated_physiological_arousal")
+                if (beh_score is not None and int(beh_score) <= 2) or arousal == "HIGH_AUTONOMIC_AROUSAL":
+                    if ev_skill in skill_map:
+                        chosen = skill_map[ev_skill]
+                        reason = f"Adaptive priority from real-life event ({ev['event_type']}): targeted practice for {ev_skill}."
+                        break
+
         difficulty = min(2, max(1, int(chosen["current_training_level"])))
-        exercise = self._exercise_for(chosen["skill_id"], difficulty)
+        exercise = self._exercise_for(chosen["skill_id"], difficulty, user_id=user_id)
         return {
             "success": True,
             "user_id": user_id,
             "recommended_skill_id": chosen["skill_id"],
             "recommended_exercise_id": exercise["exercise_id"] if exercise else None,
             "difficulty": difficulty,
-            "reason": "Fewest completed sessions; capped at low-intensity MVP difficulty.",
+            "reason": reason,
         }
 
     def start_session(self, payload: dict[str, Any]) -> dict[str, Any]:
@@ -331,13 +358,47 @@ class MentalSkillsService:
         self.ensure_seed_data(user_id)
         with db() as conn:
             rows = conn.execute("select * from msp_user_skill_state where user_id = ? order by skill_id", (user_id,)).fetchall()
-        return {"success": True, "user_id": user_id, "skills": [self._state_row(row) for row in rows]}
+            real_events = conn.execute(
+                "select skill_id, event_type, perceived_behavioral_success, assessment_json from msp_real_life_events where user_id = ? and status = 'ANALYZED'",
+                (user_id,),
+            ).fetchall()
+            sim_sessions = conn.execute(
+                "select skill_id, status from msp_training_sessions where user_id = ? and status = 'completed'",
+                (user_id,),
+            ).fetchall()
+
+        skills_list = [self._state_row(row) for row in rows]
+        comparison_by_skill: dict[str, dict[str, Any]] = {}
+        for s in skills_list:
+            sid = s["skill_id"]
+            s_events = [e for e in real_events if e["skill_id"] == sid]
+            scores = [int(e["perceived_behavioral_success"]) for e in s_events if e["perceived_behavioral_success"] is not None]
+            avg_real_success = round(sum(scores) / len(scores), 2) if scores else None
+            comparison_by_skill[sid] = {
+                "simulated_completed_sessions": sum(1 for x in sim_sessions if x["skill_id"] == sid),
+                "real_life_analyzed_events": len(s_events),
+                "avg_real_life_behavioral_success_1_to_5": avg_real_success,
+            }
+
+        return {
+            "success": True,
+            "user_id": user_id,
+            "skills": skills_list,
+            "simulated_vs_real_comparison": comparison_by_skill,
+        }
 
     def patterns(self, user_id: str) -> dict[str, Any]:
         patterns = []
-        for state in self.progress(user_id)["skills"]:
+        prog = self.progress(user_id)
+        for state in prog["skills"]:
             if state["sessions_count"]:
                 patterns.append({"skill_id": state["skill_id"], "pattern": f"{state['sessions_count']} completed session(s); trend is {state['trend']}.", "evidence_level": "early"})
+            if state["known_triggers"]:
+                patterns.append({
+                    "skill_id": state["skill_id"],
+                    "pattern": f"Recurring real-life trigger(s) for {state['skill_id']}: {', '.join(state['known_triggers'])}.",
+                    "evidence_level": "real_life_event",
+                })
         return {"success": True, "user_id": user_id, "patterns": patterns}
 
     def save_observation(self, payload: dict[str, Any]) -> dict[str, Any]:
@@ -395,13 +456,23 @@ class MentalSkillsService:
                 (level, confidence, json_dump(recent), trend, now, user_id, skill_id),
             )
 
-    def _exercise_for(self, skill_id: str, difficulty: int) -> dict[str, Any] | None:
+    def _exercise_for(self, skill_id: str, difficulty: int, user_id: str | None = None) -> dict[str, Any] | None:
         with db() as conn:
-            row = conn.execute(
-                "select * from msp_exercises where skill_id = ? and min_difficulty <= ? and max_difficulty >= ? and status = 'active' order by exercise_id limit 1",
+            rows = conn.execute(
+                "select rowid, * from msp_exercises where skill_id = ? and min_difficulty <= ? and max_difficulty >= ? and status = 'active' order by rowid asc",
                 (skill_id, difficulty, difficulty),
-            ).fetchone()
-        return self._exercise_row(row) if row else None
+            ).fetchall()
+            if not rows:
+                return None
+            if user_id and len(rows) > 1:
+                completed_ex_rows = conn.execute(
+                    "select exercise_id, count(*) as cnt from msp_training_sessions where user_id = ? and skill_id = ? and status = 'completed' group by exercise_id",
+                    (user_id, skill_id),
+                ).fetchall()
+                counts = {r["exercise_id"]: int(r["cnt"]) for r in completed_ex_rows if r["exercise_id"]}
+                # Pick the least-repeated active exercise (preserving insertion order on ties)
+                rows = sorted(rows, key=lambda r: (counts.get(r["exercise_id"], 0), r["rowid"]))
+        return self._exercise_row(rows[0])
 
     def _recent_summary(self, user_id: str) -> str:
         with db() as conn:

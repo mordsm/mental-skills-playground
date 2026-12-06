@@ -209,6 +209,30 @@ def init_db() -> None:
                 turns_json text not null,
                 status text not null
             );
+
+            create table if not exists msp_real_life_events (
+                event_id text primary key,
+                user_id text not null,
+                status text not null,
+                start_trigger text not null,
+                event_type text not null,
+                skill_id text not null,
+                situation_description text not null,
+                started_at text not null,
+                completed_at text,
+                analyzed_at text,
+                duration_seconds real,
+                data_source text not null,
+                measurements_json text not null,
+                missing_metrics_json text not null,
+                silent_suggestion_json text not null,
+                suggestion_dismissed integer not null default 0,
+                suggestions_disabled integer not null default 0,
+                user_summary text not null default '',
+                user_behavior_report text not null default '',
+                perceived_behavioral_success integer,
+                assessment_json text not null default '{}'
+            );
             """
         )
 
